@@ -1,1 +1,115 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Catalog</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; }
+    .row { display: grid; gap: 10px; margin-bottom: 12px; }
+    input, textarea, button { padding: 10px; font-size: 14px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+    #auth-status { margin-bottom: 12px; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h2>Admin Catalog Editor</h2>
+
+  <div id="auth-status">Status: Logged out</div>
+  <div class="row" id="login-box">
+    <input id="email" type="email" placeholder="Admin Email" />
+    <input id="password" type="password" placeholder="Password" />
+    <button id="loginBtn" type="button">Login</button>
+    <button id="logoutBtn" type="button">Logout</button>
+  </div>
+
+  <hr />
+
+  <div class="row">
+    <input id="docId" placeholder="Catalog ID (e.g. demo-1)" />
+    <input id="companyName" placeholder="Company Name" />
+    <input id="phone" placeholder="Phone" />
+    <input id="address" placeholder="Address" />
+    <input id="imageUrl" placeholder="Image URL (CORS enabled)" />
+    <input id="videoUrl" placeholder="Video URL" />
+    <textarea id="itemsJson" rows="4" placeholder='[{"name":"Item A","price":"500"}]'></textarea>
+  </div>
+
+  <div class="actions">
+    <button id="loadBtn" type="button">Load Existing</button>
+    <button id="saveBtn" type="button">Save to Firestore</button>
+    <button id="pdfBtn" type="button">Download PDF</button>
+  </div>
+
+  <div id="preview-mount"></div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+    import { getFirestore, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+    import { firebaseConfig } from "./firebase-config.js";
+    import { renderCatalogHTML, downloadCatalogPDF } from "./catalog-core.js";
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const statusEl = document.getElementById("auth-status");
+    const saveBtn = document.getElementById("saveBtn");
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        statusEl.textContent = `Status: Logged in as ${user.email}`;
+        saveBtn.disabled = false;
+      } else {
+        statusEl.textContent = "Status: Logged out (Save disabled)";
+        saveBtn.disabled = true;
+      }
+    });
+
+    document.getElementById("loginBtn").onclick = async () => {
+      const email = document.getElementById("email").value.trim();
+      const pass = document.getElementById("password").value;
+      await signInWithEmailAndPassword(auth, email, pass);
+    };
+
+    document.getElementById("logoutBtn").onclick = () => signOut(auth);
+
+    function getFormData() {
+      let items = [];
+      const rawItems = document.getElementById("itemsJson").value.trim();
+      if (rawItems) {
+        items = JSON.parse(rawItems);
+        if (!Array.isArray(items)) throw new Error("Items JSON must be an array.");
+      }
+
+      return {
+        companyName: document.getElementById("companyName").value.trim(),
+        phone: document.getElementById("phone").value.trim(),
+        address: document.getElementById("address").value.trim(),
+        imageUrl: document.getElementById("imageUrl").value.trim(),
+        videoUrl: document.getElementById("videoUrl").value.trim(),
+        items,
+        updatedAt: Date.now()
+      };
+    }
+
+    document.getElementById("loadBtn").onclick = async () => {
+      const id = document.getElementById("docId").value.trim() || "demo-1";
+      const snap = await getDoc(doc(db, "catalogs", id));
+      if (!snap.exists()) return alert("Record nahi mila.");
+      const d = snap.data();
+      document.getElementById("companyName").value = d.companyName || "";
+      document.getElementById("phone").value = d.phone || "";
+      document.getElementById("address").value = d.address || "";
+      document.getElementById("imageUrl").value = d.imageUrl || "";
+      document.getElementById("videoUrl").value = d.videoUrl || "";
+      document.getElementById("itemsJson").value = JSON.stringify(d.items || []);
+      document.getElementById("preview-mount").innerHTML = renderCatalogHTML(d);
+    };
+
+    saveBtn.onclick = async () => {
+      try {
+        const id = document.getElementById("docId").value.trim() ||
